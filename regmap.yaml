@@ -1,0 +1,57 @@
+ip: jpeg
+contract: { aw: 8, dw: 32 }
+base: 0x1002E000
+size: 0x100
+regs:
+  - name: ctrl
+    offset: 0x00
+    desc: Control ([0] enable, [1] irq_en)
+    fields: [{ name: val, width: 32, sw: rw, hw: r, reset: 1 }]
+  - name: coef_idx
+    offset: 0x04
+    desc: Block coefficient index
+    fields: [{ name: val, width: 32, sw: rw, hw: r, reset: 0 }]
+  - name: pix_wr
+    offset: 0x08
+    desc: Write signed input sample at coef_idx
+    fields: [{ name: val, width: 32, sw: w, hw: na, swmod: true, wrdata: true, reset: 0 }]
+  - name: quant_wr
+    offset: 0x0C
+    desc: Write quantization divisor at coef_idx
+    fields: [{ name: val, width: 32, sw: w, hw: na, swmod: true, wrdata: true, reset: 1 }]
+  - name: rgb_in
+    offset: 0x10
+    desc: Input 24-bit RGB pixel ({R[23:16], G[15:8], B[7:0]})
+    fields: [{ name: val, width: 32, sw: rw, hw: r, reset: 0 }]
+  - name: cmd
+    offset: 0x14
+    desc: Command (1 forward_dct, 2 inverse_idct, 3 rgb_ycbcr)
+    fields: [{ name: val, width: 32, sw: w, hw: na, swmod: true, wrdata: true, reset: 0 }]
+  - name: coef_out
+    offset: 0x18
+    desc: Transformed signed coefficient at coef_idx
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: rle_tok
+    offset: 0x1C
+    desc: Packed nonzero RLE count ([15:8]) and DC value ([7:0])
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: ycbcr_out
+    offset: 0x20
+    desc: Converted BT.601 YCbCr word ({Y[23:16], Cb[15:8], Cr[7:0]})
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: sts
+    offset: 0x24
+    desc: Status ([0] busy, [1] done)
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: arch_id
+    offset: 0xF4
+    desc: Architecture identifier
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: cap
+    offset: 0xF8
+    desc: Hardware capability mask
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]
+  - name: version
+    offset: 0xFC
+    desc: IP version identifier
+    fields: [{ name: val, width: 32, sw: r, hw: w, volatile: true }]

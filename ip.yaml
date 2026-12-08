@@ -1,0 +1,61 @@
+name: jpeg
+version: 0.1.0
+spec: '0.3'
+kind: ip
+lang: bsv
+identity:
+  slug: jpeg-xirang-bsv
+  display_name: Baseline JPEG DCT and Quantizer Engine
+  summary: Synthesizable 1D/2D fixed-point DCT/IDCT engine with quantizer, RLE token emitter, and optional RGB-to-YCbCr converter.
+  category: media
+  subcategories:
+  - jpeg
+  - codec
+  ip_family: jpeg
+  integration_profile:
+  - apb4-slave
+  maturity: simulated
+contract:
+  version: 1
+  ctrl:
+    shape: flat
+    aw: 8
+    dw: 32
+  irq:
+  - name: irq
+    kind: level
+params:
+  blockDim:
+    type: int
+    default: 8
+    range: [4, 8]
+features:
+  colorConv:
+    type: bool
+    default: true
+    desc: Enable BT.601 fixed-point RGB to YCbCr color converter
+test:
+  unused:
+  - pix_wr_wr
+  - pix_wr_wr_val
+  - quant_wr_wr
+  - quant_wr_wr_val
+  - cmd_wr
+  - cmd_wr_val
+  extra:
+  - blockDim: 4
+    colorConv: false
+  - blockDim: 8
+    colorConv: true
+emit:
+- kind: bsv
+  package: Jpeg
+  module: mkJpeg
+  config_type: JpegCfg
+  interface: JpegIfc
+  ctrl: regs
+- kind: verilog-flat
+  bus: apb4
+deps:
+  hwcore: ^0.1
+  amba: ^0.1
