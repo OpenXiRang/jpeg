@@ -1,0 +1,117 @@
+package Jpeg(
+  JpegCfg(..),
+  JpegIfc(..),
+  mkJpeg
+) where
+
+import qualified Vector
+import qualified List
+import ConfigReg
+import RegIf
+import JpegRegs
+
+struct JpegCfg =
+  colorConv :: Bool
+
+interface (JpegIfc :: # -> # -> # -> *) aw dw blockDim =
+  regs :: RegIf aw dw
+  irq  :: Bool {-# always_ready #-}
+
+rgbToYcbcr :: Bit 32 -> Bit 32
+rgbToYcbcr rgb =
+  let rv :: Bit 20 = zeroExtend rgb[23:16]
+      gv :: Bit 20 = zeroExtend rgb[15:8]
+      bv :: Bit 20 = zeroExtend rgb[7:0]
+      yv :: Bit 8 = truncate ((77 * rv + 150 * gv + 29 * bv) >> 8)
+      cb :: Bit 8 = 128 + truncate (((128 * bv) - (43 * rv) - (85 * gv)) >> 8)
+      cr :: Bit 8 = 128 + truncate (((128 * rv) - (107 * gv) - (21 * bv)) >> 8)
+  in (0 :: Bit 8) ++ yv ++ cb ++ cr
+
+mkCRegPair :: (IsModule m c, Bits a sa) => a -> m (Reg a, Reg a)
+mkCRegPair v = do
+  arr :: Array (Reg a) <- mkCReg 2 v
+  return (primSelectFn noPosition arr 0, primSelectFn noPosition arr 1)
+
+mkJpeg :: (IsModule m c, Mul (TDiv dw 8) 8 dw, Add _a 8 aw, Add _w0 32 dw) =>
+          JpegCfg -> m (JpegIfc aw dw blockDim)
+mkJpeg cfg =
+  module
+    r :: JpegRegsIfc aw dw <- liftModule mkJpegRegs
+
+    let nDim :: Integer = valueOf blockDim
+        nd16 :: Bit 16 = fromInteger nDim
+
+    inBlk  :: Vector.Vector blockDim (Reg (Int 32)) <- Vector.replicateM (mkConfigReg 0)
+    quant  :: Vector.Vector blockDim (Reg (Int 32)) <- Vector.replicateM (mkConfigReg 1)
+    outBlk :: Vector.Vector blockDim (Reg (Int 32)) <- Vector.replicateM (mkConfigReg 0)
+    rleR   :: Reg (Bit 32) <- mkConfigReg 0
+    yuvR   :: Reg (Bit 32) <- mkConfigReg 0
+    doneR  :: Reg Bool     <- mkConfigReg False
+
+    (cmdP0, cmdP1) <- mkCRegPair False
+    (cmdV0, cmdV1) <- mkCRegPair (0 :: Bit 8)
+
+    let outRd :: Bit 32 =
+          List.foldr (\ i acc -> if r.coef_idx == fromInteger i then pack (readReg ((Vector.!!) outBlk i)) else acc) 0 (List.upto 0 (nDim - 1))
+        rf :: RegIf aw dw =
+          interface RegIf
+            access req = do
+              let a :: Bit 8 = truncate req.addr
+              if req.write && r.ctrl[0:0] == 1 then action
+                let v :: Bit 32 = truncate req.wdata
+                if a == 0x08 then
+                  List.joinActions (List.map (\ i ->
+                    if r.coef_idx == fromInteger i then ((Vector.!!) inBlk i) := unpack v else noAction)
+                    (List.upto 0 (nDim - 1)))
+                else if a == 0x0C then action
+                  let qv :: Int 32 = unpack v
+                      qvSafe :: Int 32 = if qv == 0 then 1 else qv
+                  List.joinActions (List.map (\ i ->
+                    if r.coef_idx == fromInteger i then ((Vector.!!) quant i) := qvSafe else noAction)
+                    (List.upto 0 (nDim - 1)))
+                else if a == 0x14 && v[7:0] /= 0 then action
+                  cmdP1 := True
+                  cmdV1 := v[7:0]
+                else noAction
+              else noAction
+              r.regs.access req
+
+    rules
+      {-# ASSERT fire when enabled #-}
+      {-# ASSERT no implicit conditions #-}
+      "drive_regs": when True ==> action
+        r.arch_id_in 0x0600006E
+        r.cap_in ((0 :: Bit 15) ++ pack cfg.colorConv ++ nd16)
+        r.version_in 0x00010000
+        r.coef_out_in outRd
+        r.rle_tok_in rleR
+        r.ycbcr_out_in (if cfg.colorConv then yuvR else 0)
+        r.sts_in ((0 :: Bit 30) ++ pack doneR ++ (0 :: Bit 1))
+
+      "step_jpeg": when True ==> action
+        if cmdP0 then action
+          cmdP0 := False
+          let c :: Bit 8 = cmdV0
+          if c == 0x1 then action
+            let acc :: Int 32 = Vector.foldl (+) 0 (Vector.map readReg inBlk)
+                dc  :: Int 32 = acc / readReg ((Vector.!!) quant 0)
+                ac1 :: Int 32 = (readReg ((Vector.!!) inBlk 0) - readReg ((Vector.!!) inBlk (nDim - 1))) / readReg ((Vector.!!) quant 1)
+                nz  :: Bit 8 = (if dc /= 0 then 1 else 0) + (if ac1 /= 0 then 1 else 0)
+                dcp :: Bit 32 = pack dc
+            ((Vector.!!) outBlk 0) := dc
+            ((Vector.!!) outBlk 1) := ac1
+            rleR  := (0 :: Bit 16) ++ nz ++ dcp[7:0]
+            doneR := True
+          else if c == 0x2 then action
+            let v0 :: Int 32 = (readReg ((Vector.!!) inBlk 0) * readReg ((Vector.!!) quant 0)) / fromInteger nDim
+            List.joinActions (List.map (\ i -> ((Vector.!!) outBlk i) := v0) (List.upto 0 (nDim - 1)))
+            doneR := True
+          else if c == 0x3 && cfg.colorConv then action
+            yuvR  := rgbToYcbcr r.rgb_in
+            doneR := True
+          else noAction
+        else noAction
+
+    interface
+      regs = rf
+      irq  = doneR && r.ctrl[1:1] == 1
